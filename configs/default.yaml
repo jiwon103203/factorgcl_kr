@@ -1,0 +1,55 @@
+# FactorGCL on KOSPI + KOSDAQ — paper settings (Duan, Wang & Li, AAAI 2025) where the paper states them.
+# Values marked (assumed) are not given in the paper (its supplementary material is not public).
+data:
+  processed_dir: data/processed
+  lookback: 60            # T = 60
+  future_len: 20          # T' = 20
+  horizons: [1, 5, 10, 20]
+  min_traded_ratio: 0.9   # (assumed)
+  label_winsor: 0.01      # (assumed)
+  feature_clip: 3.0       # (assumed, Qlib RobustZScoreNorm)
+  norm_fit_days: 250
+  min_stocks: 50
+model:
+  model_type: factorgcl
+  hidden: 64              # (assumed)
+  gru_layers: 2           # (assumed)
+  dropout: 0.0
+  n_hidden_factors: 32    # M; Fig. 6 peaks around 32
+  use_prior: true
+  use_hidden: true
+  use_alpha: true
+  use_cl: true
+  proj_dim: 64            # (assumed)
+  tau: 0.1                # (assumed)
+  leaky_slope: 0.01
+  cl_future_alpha_module: false
+train:
+  lr: 0.0002              # (assumed)
+  weight_decay: 0.0
+  epochs: 50              # (assumed)
+  early_stop: 10          # (assumed)
+  gamma: 0.1              # (assumed) weight of the contrastive loss
+  grad_clip: 3.0
+  seed: 0
+  device: auto
+  max_train_days: 0
+rolling:                  # train 5y : valid 1y, retrain every year; test 2020-01 ~ 2026
+  test_start: "2020-01-01"
+  test_end: "2026-12-31"
+  train_months: 60
+  valid_months: 12
+  test_months: 12
+backtest:
+  topk: 30
+  hold: 10
+  buy_cost: 0.001         # total 0.3% round trip as in the paper; sell side carries the KRX transaction tax
+  sell_cost: 0.002
+  size_metric: auto       # mktcap if provided, otherwise trading value
+  size_window: 20
+  limit_threshold: 0.295
+  universes:
+    kospi_large200: {market: KOSPI, size: 200, membership: ""}   # ~ KOSPI200 (CSI300 analogue)
+    kosdaq_top150:  {market: KOSDAQ, size: 150, membership: ""}  # ~ KOSDAQ150 (CSI500 analogue)
+    # With an index-membership file (prepare_data.py --universe), use e.g.
+    # kospi200: {market: KOSPI, size: 0, membership: KOSPI200}

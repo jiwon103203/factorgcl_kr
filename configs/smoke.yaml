@@ -1,0 +1,24 @@
+# Small, fast settings for the synthetic smoke test (CPU, a few minutes).
+data:
+  processed_dir: data/synthetic/processed
+  min_stocks: 30
+model:
+  hidden: 32
+  n_hidden_factors: 8
+  proj_dim: 32
+train:
+  epochs: 12
+  early_stop: 4
+  lr: 0.001
+  device: cpu
+rolling:
+  test_start: "2018-07-01"
+  test_end: "2019-12-31"
+  train_months: 24
+  valid_months: 6
+  test_months: 6
+backtest:
+  topk: 10
+  universes:
+    kospi_large: {market: KOSPI, size: 60}
+    kosdaq_top:  {market: KOSDAQ, size: 90}

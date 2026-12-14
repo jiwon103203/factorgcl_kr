@@ -1,0 +1,35 @@
+#!/usr/bin/env bash
+# Full experiment on real KOSPI+KOSDAQ data (GPU recommended).
+#   RAW=data/raw ./scripts/run_paper.sh            # expects $RAW/prices.parquet and $RAW/industry.csv
+#   UNIVERSE=data/raw/universe.csv ...              # optional index-membership snapshots
+#   STAGES="main baseline ablation msens backtest"  # subset of stages to run
+set -euo pipefail
+cd "$(dirname "$0")/.."
+RAW=${RAW:-data/raw}
+C=${CONFIG:-configs/default.yaml}
+STAGES=${STAGES:-"prepare main baseline ablation backtest"}
+has() { [[ " $STAGES " == *" $1 "* ]]; }
+
+if has prepare; then
+  python scripts/prepare_data.py --prices "$RAW/prices.parquet" --industry "$RAW/industry.csv" \
+         ${UNIVERSE:+--universe "$UNIVERSE"} --out data/processed --start 2013-01-01
+fi
+# --resume lets an interrupted run continue from the last finished yearly window
+has main     && python scripts/run_rolling.py --config $C --out runs/factorgcl --resume
+has baseline && python scripts/run_rolling.py --config $C --out runs/gru --resume --set model.model_type=gru
+if has ablation; then                                      # paper Table 2
+  python scripts/run_rolling.py --config $C --out runs/wo_prior    --resume --set model.use_prior=false
+  python scripts/run_rolling.py --config $C --out runs/wo_hidden   --resume --set model.use_hidden=false
+  python scripts/run_rolling.py --config $C --out runs/wo_alpha_cl --resume --set model.use_alpha=false model.use_cl=false
+  python scripts/run_rolling.py --config $C --out runs/wo_cl       --resume --set model.use_cl=false
+fi
+if has msens; then                                         # paper Fig. 6
+  for M in 4 8 16 64 128; do
+    python scripts/run_rolling.py --config $C --out runs/m$M --resume --set model.n_hidden_factors=$M
+  done
+fi
+if has backtest; then
+  runs=(); for r in runs/factorgcl runs/gru runs/wo_prior runs/wo_hidden runs/wo_alpha_cl runs/wo_cl; do
+    [[ -f $r/preds_all.parquet ]] && runs+=("$r"); done
+  python scripts/run_backtest.py --config $C --out reports/main --runs "${runs[@]}"
+fi
