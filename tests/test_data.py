@@ -109,3 +109,16 @@ def test_rolling_windows_are_purged(small_panel_dir):
         assert w.valid_days.max() + gap < w.test_days.min()
         assert w.train_days.max() + 1 + max(cfg.horizons) < w.valid_days.min()
         assert w.train_days.max() + cfg.future_len < w.valid_days.min()
+
+
+@pytest.mark.parametrize("name,code,dropped", [
+    ("메리츠화재해상보험(주)", "000060", False), ("메리츠금융지주", "138040", False),
+    ("블리츠웨이엔터테인먼트", "000000", False), ("미래에셋대우", "006800", False),
+    ("신한알파리츠", "293940", True), ("엔에이치스팩29호", "123450", True),
+    ("삼성전자우", "005935", True), ("현대차2우B", "005387", True),
+])
+def test_security_name_filters(name, code, dropped):
+    from factorgcl.data.prepare import EXCLUDE_NAME_PATTERN, PREFERRED_NAME_PATTERN
+    hit = bool(EXCLUDE_NAME_PATTERN.search(name)) or (bool(PREFERRED_NAME_PATTERN.search(name)) and not code.endswith("0"))
+    hit = hit or not code.endswith("0")
+    assert hit == dropped

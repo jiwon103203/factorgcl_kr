@@ -31,7 +31,8 @@ factorgcl/
   backtest.py          TopK 분할보유 백테스트(한국 거래 제약 반영), 성과지표
 scripts/
   prepare_data.py      원본 → 패널
-  wide_to_long.py      DataGuide 같은 와이드(날짜×종목) 추출본 → 긴 형식
+  dataguide_to_long.py DataGuide 시계열(Time Series, Company) 엑셀 추출본 → 긴 형식 (+ 업종 파일)
+  wide_to_long.py      항목별 와이드(날짜×종목) CSV → 긴 형식
   run_rolling.py       롤링 학습 + 표본외 예측
   run_backtest.py      백테스트 + 리포트(csv, 차트)
   run_paper.sh         실데이터 전체 실험(본 모델·베이스라인·ablation·M 민감도·백테스트)
@@ -58,7 +59,7 @@ tests/                 pytest: HyperGCN 수식, 누수, 데이터 규칙, 백테
 | `code` | 필수 | 종목코드(`A005930`, `5930`도 정규화됨) | 종목코드, 단축코드 |
 | `open` `high` `low` `close` | 필수 | **수정주가** | 수정시가, 수정고가, 수정저가, 수정주가(수정종가) |
 | `volume` | 필수 | **수정거래량**. 거래정지일은 0이거나 행이 없어도 됨 | 수정거래량, 거래량 |
-| `market` | 필수* | `KOSPI`/`KOSDAQ`(유가증권시장·코스닥 등도 인식). **일자별 값**이라 이전상장이 반영됨 | 시장구분, 시장 |
+| `market` | 필수* | `KOSPI`/`KOSDAQ`(유가증권시장·코스닥, DataGuide의 `KS`/`KQ`도 인식. 코넥스·K-OTC·`EX`는 학습 제외). **일자별 값**이라 이전상장이 반영됨 | 시장구분, 시장 |
 | `value` | 강력 권장 | 거래대금(원). VWAP = 거래대금 / 수정거래량 | 거래대금 |
 | `mktcap` | 권장 | 시가총액. 대형주 유니버스를 정할 때 씀(없으면 거래대금) | 시가총액 |
 | `name` | 권장 | 종목명. 우선주·스팩·리츠·ETF 제외에 씀 | 종목명 |
@@ -73,13 +74,15 @@ tests/                 pytest: HyperGCN 수식, 누수, 데이터 규칙, 백테
   `vwap_fallback_share`에 기록합니다. 유상증자 같은 수정 사유에서 거래량 수정 방식이 다르면 이런 경우가 생깁니다.
   `value`가 없으면 전부 (H+L+C)/3이 됩니다.
 
-### 2) 업종 파일 `industry` — prior factor(사전 하이퍼엣지), 필수
+### 2) 업종 파일 `industry` — prior factor(사전 하이퍼엣지), 본 모델에 필수
 
 `code, industry[, date]` 형식입니다.
 - **`date`가 있으면 시점별(point-in-time) 스냅샷**으로 처리합니다. 각 스냅샷은 다음 스냅샷 전까지 유지됩니다.
   권장 방식입니다.
 - `date`가 없으면 현재 분류를 과거 전체에 적용합니다. 이 경우 **미래 정보가 섞이므로** 리포트에 경고가 남습니다.
 - 논문은 중국 2차 산업분류 83개를 썼습니다. 세분화 수준이 비슷한 분류(예: WICS 소분류)를 권장합니다.
+- `--industry` 없이도 준비 단계는 돌아가지만(가격 데이터 점검, GRU 베이스라인용), 이때 FactorGCL의 사전 팩터 모듈은
+  하이퍼엣지가 없어 "-wo Prior"와 같아집니다. 실행 로그에 경고가 남습니다.
 
 ### 3) 유니버스 파일 `universe` — 선택
 
@@ -87,10 +90,24 @@ tests/                 pytest: HyperGCN 수식, 누수, 데이터 규칙, 백테
 유니버스를 **매일 시가총액(없으면 거래대금) 20일 평균 상위 N개**로 근사합니다.
 있으면 `configs/default.yaml`의 `backtest.universes`에 `membership: KOSPI200`처럼 지정합니다.
 
-### DataGuide 같은 와이드 추출본
+### DataGuide 시계열 추출본
 
-항목별로 날짜×종목 시트를 CSV로 저장합니다. 이때 헤더는 종목코드 한 줄만 남기고 첫 열은 날짜로 둡니다.
-그다음 아래처럼 합칩니다.
+DataGuide의 *Time Series (Company)* 엑셀 파일(행 = 종목×항목, 열 = 날짜)은 그대로 변환할 수 있습니다.
+항목 이름(수정주가·수정시가·수정고가·수정저가·수정거래량·거래대금·시가총액·시장구분)을 자동으로 인식하고,
+가격이 비어 있는 날(상장 전·상장폐지 후)은 버립니다. 시트를 스트리밍으로 읽으므로 수백 MB 파일도 메모리를 적게 씁니다
+(385MB 파일 기준 약 5분 30초).
+```bash
+python scripts/dataguide_to_long.py --src kse_kdx_raw.xlsx --out data/raw/prices.parquet
+```
+같은 추출본에 업종 항목(예: WICS 분류처럼 일자별 텍스트 값)을 추가했다면, 그 항목 이름(F열)을 지정하면
+시점별 업종 파일 `industry.csv`도 함께 만들어집니다.
+```bash
+python scripts/dataguide_to_long.py --src export.xlsx --out data/raw/prices.parquet --industry-item "<업종 항목 이름>"
+```
+
+### 항목별 와이드 CSV
+
+항목별로 날짜×종목 시트를 CSV로 저장했다면, 헤더는 종목코드 한 줄만 남기고 첫 열은 날짜로 둔 뒤 아래처럼 합칩니다.
 ```bash
 python scripts/wide_to_long.py --out data/raw/prices.parquet \
   --field open=open.csv high=high.csv low=low.csv close=close.csv volume=volume.csv value=value.csv mktcap=mktcap.csv market=market.csv

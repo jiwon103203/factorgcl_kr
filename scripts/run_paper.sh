@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Full experiment on real KOSPI+KOSDAQ data (GPU recommended).
 #   RAW=data/raw ./scripts/run_paper.sh            # expects $RAW/prices.parquet and $RAW/industry.csv
+#   (DataGuide export: python scripts/dataguide_to_long.py --src export.xlsx --out $RAW/prices.parquet)
 #   UNIVERSE=data/raw/universe.csv ...              # optional index-membership snapshots
 #   STAGES="main baseline ablation msens backtest"  # subset of stages to run
 set -euo pipefail
@@ -11,6 +12,11 @@ STAGES=${STAGES:-"prepare main baseline ablation backtest"}
 has() { [[ " $STAGES " == *" $1 "* ]]; }
 
 if has prepare; then
+  if [[ ! -f "$RAW/industry.csv" ]]; then
+    echo "ERROR: $RAW/industry.csv not found. FactorGCL needs an industry classification for its prior factors"
+    echo "       (see README: 업종 파일). Run scripts/prepare_data.py without --industry only for data checks."
+    exit 1
+  fi
   python scripts/prepare_data.py --prices "$RAW/prices.parquet" --industry "$RAW/industry.csv" \
          ${UNIVERSE:+--universe "$UNIVERSE"} --out data/processed --start 2013-01-01
 fi

@@ -10,7 +10,7 @@ prices   (required) one row per (date, code):
          mktcap     (optional)   market cap, used to build the KOSPI-200 / KOSDAQ-150 like universes
          name       (optional)   used to drop preferred shares, SPACs, REITs
          exclude    (optional)   1/True rows are dropped (e.g. 관리종목 you want out)
-industry (required) code, industry [, date]            -- with `date` it is an as-of (point-in-time) table
+industry (needed for the prior factors) code, industry [, date] -- with `date` it is an as-of table
 universe (optional) date, code, universe               -- index membership snapshots (e.g. KOSPI200)
 meta     (optional) code, market [, name]              -- static fallback when prices has no market/name
 """
@@ -41,12 +41,14 @@ COLUMN_ALIASES: dict[str, list[str]] = {
     "universe": ["universe", "index", "지수", "지수명"],
 }
 
-KOSPI_ALIASES = {"KOSPI", "코스피", "유가증권", "유가증권시장", "KSE", "STK"}
-KOSDAQ_ALIASES = {"KOSDAQ", "코스닥", "KOSDAQ GLOBAL", "코스닥글로벌", "KSQ"}
+# DataGuide 시장구분: KS = KOSPI, KQ = KOSDAQ, EX = not listed (delisted / before listing)
+KOSPI_ALIASES = {"KOSPI", "코스피", "유가증권", "유가증권시장", "KSE", "STK", "KS"}
+KOSDAQ_ALIASES = {"KOSDAQ", "코스닥", "KOSDAQ GLOBAL", "코스닥글로벌", "KSQ", "KQ"}
 MARKET_CODES = {"KOSPI": 1, "KOSDAQ": 2}
 
 # Names that are not ordinary common stock.
-EXCLUDE_NAME_PATTERN = re.compile(r"(?:스팩|SPAC|리츠|REIT|인프라투융자|ETF|ETN)", re.IGNORECASE)
+# REITs end in "리츠" (신한알파리츠, 롯데리츠); a bare "리츠" would also hit 메리츠화재, 블리츠웨이 ...
+EXCLUDE_NAME_PATTERN = re.compile(r"(?:스팩|SPAC|리츠$|REIT|인프라투융자|ETF|ETN)", re.IGNORECASE)
 # Preferred shares ("삼성전자우", "현대차2우B", "...(전환)").  Only applied when the code does not end
 # in '0' so that common stocks whose names end in '우' (e.g. "미래에셋대우") are kept.
 PREFERRED_NAME_PATTERN = re.compile(r"(?:\d?우[A-Z]?$|\(전환\)$|우선주)")
@@ -108,7 +110,7 @@ def _asof_wide(long: pd.DataFrame, value_col: str, dates, codes, fill_value) -> 
 
 def prepare_panel(
     prices_path: str | Path,
-    industry_path: str | Path,
+    industry_path: str | Path | None,
     out_dir: str | Path,
     universe_path: str | Path | None = None,
     meta_path: str | Path | None = None,
@@ -234,14 +236,20 @@ def prepare_panel(
         names = np.array(df.groupby("code")["name"].last().reindex(codes).astype(str).tolist(), dtype=str)
 
     # ---------------------------------------------------------------- industry
-    ind = standardise_columns(read_table(industry_path))
+    if industry_path is None:
+        ind = pd.DataFrame({"code": pd.Series(dtype=str), "industry": pd.Series(dtype=str)})
+    else:
+        ind = standardise_columns(read_table(industry_path))
     if not {"code", "industry"} <= set(ind.columns):
         raise ValueError(f"industry file needs columns code, industry; got {list(ind.columns)}")
     ind["code"] = normalise_code(ind["code"])
     ind["industry"] = ind["industry"].astype(str).str.strip()
     industry_names = sorted(ind["industry"].unique().tolist())
     ind["ind_id"] = ind["industry"].map({n: i for i, n in enumerate(industry_names)}).astype(float)
-    if "date" in ind.columns:
+    if industry_path is None:
+        industry = pd.DataFrame(np.nan, index=dates, columns=codes)
+        report["industry_mode"] = "NONE: no industry file -> the prior-beta module gets no hyperedges"
+    elif "date" in ind.columns:
         ind["date"] = pd.to_datetime(ind["date"].astype(str), format="mixed")
         industry = _asof_wide(ind, "ind_id", dates, codes, np.nan)
         if industry_backfill:

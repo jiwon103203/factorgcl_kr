@@ -8,7 +8,8 @@ from factorgcl.data.prepare import prepare_panel
 if __name__ == "__main__":
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("--prices", required=True, help="CSV/parquet, long format (date, code, OHLC, volume, ...)")
-    ap.add_argument("--industry", required=True, help="CSV/parquet: code, industry [, date]")
+    ap.add_argument("--industry", help="CSV/parquet: code, industry [, date]; without it the prior-beta "
+                    "module has no hyperedges (only for checks / GRU baseline)")
     ap.add_argument("--universe", help="optional CSV/parquet: date, code, universe (index membership snapshots)")
     ap.add_argument("--meta", help="optional CSV/parquet: code, market [, name] when prices lacks them")
     ap.add_argument("--out", default="data/processed")

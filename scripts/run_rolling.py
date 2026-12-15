@@ -48,6 +48,9 @@ def main():
         f"args={' '.join(sys.argv[1:])}")
     for w in windows:
         log(w.describe(panel.dates))
+    if panel.n_industries == 0 and cfg.model.model_type == "factorgcl" and cfg.model.use_prior:
+        log("WARNING: the panel has no industry classification: the prior-beta module receives no "
+            "hyperedges (equivalent to -wo Prior). Prepare the data with --industry for the full model.")
 
     preds_all = []
     for w in windows:
