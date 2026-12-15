@@ -5,8 +5,10 @@ Layout of the export (one sheet):
     a row starting with 'Code' : Code | Name | Item Code | Unit | Base Date | (item name) | date1 | date2 | ...
     then one row per (stock, item):  A005930 | 삼성전자 | S100300 | Local/Shares | | 수정주가 | v1 | v2 | ...
 
-Items are recognised by their Korean name (ITEM_MAP); any other item is kept under its own name.  A text item
-can be turned into a point-in-time industry file with `industry_item` (e.g. a WICS classification item).
+Items are recognised by their Korean name (ITEM_MAP); any other item is kept under its own name.  Text items
+such as "WICS업종명(소)" can be written as point-in-time industry files (`industry_items`, one file per item,
+holding only the dates where a stock's classification changes).  Prices and classifications may sit on
+different sheets of the same workbook (`sheet`).
 Rows where the close price is empty are dropped: DataGuide leaves prices empty before listing and after
 delisting, so the remaining rows define each stock's listing period.  The sheet is streamed (openpyxl
 read-only), so memory stays small even for multi-GB exports.
@@ -34,11 +36,16 @@ ITEM_MAP = {
 NUMERIC = {"open", "high", "low", "close", "volume", "value", "mktcap"}
 
 
-def _rows(path: Path):
+def _rows(path: Path, sheet: str | int | None = None):
     if path.suffix.lower() in {".xlsx", ".xlsm"}:
         import openpyxl
         wb = openpyxl.load_workbook(path, read_only=True, data_only=True)
-        ws = wb[wb.sheetnames[0]]
+        if sheet is None:
+            sheet = 0
+        if isinstance(sheet, int) or str(sheet).isdigit():
+            ws = wb[wb.sheetnames[int(sheet)]]
+        else:
+            ws = wb[sheet]
         yield from ws.iter_rows(values_only=True)
         wb.close()
     else:
@@ -77,10 +84,13 @@ def _num(vals) -> np.ndarray:
     return out
 
 
-def convert_dataguide(src: str | Path, out_prices: str | Path, industry_item: str | None = None,
-                      out_industry: str | Path | None = None, batch_stocks: int = 200, log=print) -> dict:
-    src, out_prices = Path(src), Path(out_prices)
-    rows = _rows(src)
+def convert_dataguide(src: str | Path, out_prices: str | Path | None, industry_items: dict[str, str | Path] | None = None,
+                      sheet: str | int | None = None, batch_stocks: int = 200, log=print) -> dict:
+    """industry_items: {item name in column F: output csv path}.  out_prices=None skips the prices file."""
+    src = Path(src)
+    out_prices = Path(out_prices) if out_prices else None
+    industry_items = dict(industry_items or {})
+    rows = _rows(src, sheet)
     header = None
     for row in rows:
         if row and str(row[0]).strip() == "Code":
@@ -95,7 +105,7 @@ def convert_dataguide(src: str | Path, out_prices: str | Path, industry_item: st
 
     writer, schema = None, None
     buf: list[pd.DataFrame] = []
-    ind_parts: list[pd.DataFrame] = []
+    ind_parts: dict[str, list[pd.DataFrame]] = {k: [] for k in industry_items}
     stats = {"stocks": 0, "stocks_with_prices": 0, "rows": 0, "items": set(), "markets": {}}
     cur_code, cur_name, items = None, None, {}
 
@@ -108,11 +118,14 @@ def convert_dataguide(src: str | Path, out_prices: str | Path, industry_item: st
         for name, vals in items.items():
             col = ITEM_MAP.get(name, name)
             df[col] = _num(vals) if col in NUMERIC else pd.Series(vals, index=dates, dtype=object)
-        if industry_item and industry_item in items:
-            ind = pd.Series(items[industry_item], index=dates).replace("", None).dropna()
+        for item in industry_items:
+            if item not in items:
+                continue
+            ind = pd.Series(["" if v is None else str(v).strip() for v in items[item]], index=dates)
+            # change points only; "" marks the start of a gap (e.g. after delisting) and ends the class
+            ind = ind[ind.ne(ind.shift(fill_value=""))]
             if len(ind):
-                ind = ind[ind != ind.shift()]                    # keep change points only
-                ind_parts.append(pd.DataFrame({"date": ind.index, "code": cur_code, "industry": ind.values}))
+                ind_parts[item].append(pd.DataFrame({"date": ind.index, "code": cur_code, "industry": ind.values}))
         items = {}
         if "close" not in df:
             return
@@ -130,6 +143,9 @@ def convert_dataguide(src: str | Path, out_prices: str | Path, industry_item: st
 
     def write_buf(final=False):
         nonlocal writer, schema, buf
+        if out_prices is None:
+            buf = []
+            return
         if not buf or (len(buf) < batch_stocks and not final):
             return
         df = pd.concat(buf, ignore_index=True)
@@ -164,10 +180,16 @@ def convert_dataguide(src: str | Path, out_prices: str | Path, industry_item: st
         writer.close()
 
     stats["items"] = sorted(stats["items"])
-    if ind_parts:
-        out_industry = Path(out_industry or out_prices.with_name("industry.csv"))
-        pd.concat(ind_parts, ignore_index=True).to_csv(out_industry, index=False, encoding="utf-8-sig")
-        stats["industry_file"] = str(out_industry)
-    elif industry_item:
-        log(f"warning: item {industry_item!r} not found; items are {stats['items']}")
+    stats["industry_files"] = {}
+    for item, path in industry_items.items():
+        if not ind_parts[item]:
+            log(f"warning: item {item!r} not found; items are {stats['items']}")
+            continue
+        df = pd.concat(ind_parts[item], ignore_index=True)
+        Path(path).parent.mkdir(parents=True, exist_ok=True)
+        df.to_csv(path, index=False, encoding="utf-8-sig")
+        named = df[df["industry"] != ""]
+        stats["industry_files"][item] = {"path": str(path), "codes": int(named["code"].nunique()),
+                                         "classes": int(named["industry"].nunique()),
+                                         "changes": int(len(named) - named["code"].nunique())}
     return stats

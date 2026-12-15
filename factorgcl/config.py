@@ -16,6 +16,9 @@ class DataConfig:
     horizons: list[int] = field(default_factory=lambda: [1, 5, 10, 20])  # Δt of the multi-label heads
     min_traded_ratio: float = 0.9  # a stock needs >= this share of traded days inside the lookback window
     label_winsor: float = 0.01    # per-day winsorisation quantile before cross-sectional z-scoring of labels
+    # training target: "zscore" (paper: cross-sectionally standardised returns) or "rank" (cross-sectional
+    # rank scaled to unit variance, robust to fat tails).  Evaluation always uses the z-scored labels.
+    label_norm: str = "zscore"
     feature_clip: float = 3.0     # robust z-score clip for input features
     norm_fit_days: int = 250      # number of training days sampled to fit the feature normaliser
     min_stocks: int = 50          # skip days whose cross-section is smaller than this

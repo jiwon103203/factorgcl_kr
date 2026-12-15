@@ -122,3 +122,30 @@ def test_security_name_filters(name, code, dropped):
     hit = bool(EXCLUDE_NAME_PATTERN.search(name)) or (bool(PREFERRED_NAME_PATTERN.search(name)) and not code.endswith("0"))
     hit = hit or not code.endswith("0")
     assert hit == dropped
+
+
+def test_rank_labels_and_eval_labels(small_panel_dir):
+    p = Panel.load(small_panel_dir)
+    a = CrossSectionData(p, DataConfig(label_norm="rank"))
+    a.set_normalizer(np.zeros(6), np.ones(6))
+    b = a.day(200)
+    y, ye = b["y"].numpy(), b["y_eval"].numpy()
+    m = np.isfinite(y[:, 0])
+    assert abs(y[m, 0].mean()) < 1e-5 and abs(y[m, 0].std() - 1) < 0.05
+    # same ordering as the z-scored evaluation label, which is unchanged by the training choice
+    assert np.corrcoef(np.argsort(np.argsort(y[m, 0])), np.argsort(np.argsort(ye[m, 0])))[0, 1] > 0.99
+    z = CrossSectionData(p, DataConfig())
+    z.set_normalizer(np.zeros(6), np.ones(6))
+    assert np.allclose(z.day(200)["y"].numpy(), ye, equal_nan=True)
+
+
+def test_blank_industry_means_unclassified(small_raw, tmp_path):
+    ind = pd.read_csv(small_raw / "industry.csv", dtype={"code": str})
+    T = pd.read_parquet(small_raw / "prices.parquet")["date"].sort_values().unique()
+    gap = pd.DataFrame([{"date": pd.Timestamp(T[300]).date(), "code": "100020", "industry": ""}])
+    pd.concat([ind, gap]).to_csv(tmp_path / "ind.csv", index=False)
+    prepare_panel(small_raw / "prices.parquet", tmp_path / "ind.csv", tmp_path / "out")
+    p = Panel.load(tmp_path / "out")
+    j = list(p.codes).index("100020")
+    assert p.industry[299, j] >= 0 and (p.industry[300:, j] == -1).all()
+    assert "" not in p.industry_names and "nan" not in p.industry_names

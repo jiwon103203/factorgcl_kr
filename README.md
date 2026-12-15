@@ -99,11 +99,15 @@ DataGuide의 *Time Series (Company)* 엑셀 파일(행 = 종목×항목, 열 = �
 ```bash
 python scripts/dataguide_to_long.py --src kse_kdx_raw.xlsx --out data/raw/prices.parquet
 ```
-같은 추출본에 업종 항목(예: WICS 분류처럼 일자별 텍스트 값)을 추가했다면, 그 항목 이름(F열)을 지정하면
-시점별 업종 파일 `industry.csv`도 함께 만들어집니다.
+업종은 같은 방식의 시계열 추출에서 `WICS업종명(소)`·`(중)`·`(대)` 같은 텍스트 항목을 일별로 받으면 됩니다.
+다른 시트에 있어도 되며(`--sheet`), 항목마다 시점별 업종 파일이 만들어집니다. 파일에는 분류가 바뀐 날만 남고,
+상장폐지 등으로 값이 비는 구간은 "미분류"로 처리됩니다.
 ```bash
-python scripts/dataguide_to_long.py --src export.xlsx --out data/raw/prices.parquet --industry-item "<업종 항목 이름>"
+python scripts/dataguide_to_long.py --src kse_kdx_raw.xlsx --sheet Sheet2 --no-prices \
+  --industry-item "WICS업종명(소)=data/raw/industry.csv" "WICS업종명(중)=data/raw/industry_wics_m.csv"
 ```
+WICS 소분류는 83개로, 논문이 쓴 중국 2차 산업분류 수(83개)와 같습니다. 그래서 기본 사전 팩터로 씁니다.
+중분류(30개)는 비교 실험(`run_paper.sh`의 `variants` 단계)에 씁니다.
 
 ### 항목별 와이드 CSV
 
@@ -126,8 +130,13 @@ python -m pytest -q tests              # 수식·누수·백테스트 테스트
 ```
 
 실데이터(`data/raw/prices.parquet`, `data/raw/industry.csv`)를 준비한 뒤 아래를 실행합니다.
+DataGuide 추출본(`kse_kdx_raw.xlsx`: Sheet1 가격, Sheet2 WICS)이라면 위의 변환 명령 두 개를 먼저 실행합니다.
 ```bash
 RAW=data/raw ./scripts/run_paper.sh
+```
+순위 라벨 버전과 WICS 중분류 버전까지 비교하려면 `variants` 단계를 넣습니다.
+```bash
+RAW=data/raw STAGES="prepare main baseline ablation variants backtest" ./scripts/run_paper.sh
 ```
 단계를 나눠 실행하려면 다음과 같이 합니다.
 ```bash
@@ -210,6 +219,9 @@ python scripts/run_backtest.py --config configs/default.yaml --out reports/main 
 12. **지표 정의**:
     - ICIR = 일별 IC의 평균 / 표준편차(연율화하지 않음, 논문 수치와 같은 규모)
     - AR·IR·RoMaD = 일별 초과수익의 산술합 기준(Qlib `risk_analysis` 방식)
+13. **학습 라벨 선택지**: 기본은 논문대로 횡단면 z-score입니다. 국내 데이터의 짧은 동작 확인에서 Pearson IC가
+    RankIC보다 크게 낮게 나와, 극단 수익률에 덜 민감한 순위 라벨(`data.label_norm=rank`)도 고를 수 있게 했습니다.
+    어느 쪽으로 학습하든 IC 평가와 조기종료는 같은 z-score 라벨로 하므로 결과를 바로 비교할 수 있습니다.
 
 ## 검증 결과 (합성 데이터)
 

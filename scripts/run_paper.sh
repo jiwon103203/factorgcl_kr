@@ -3,7 +3,8 @@
 #   RAW=data/raw ./scripts/run_paper.sh            # expects $RAW/prices.parquet and $RAW/industry.csv
 #   (DataGuide export: python scripts/dataguide_to_long.py --src export.xlsx --out $RAW/prices.parquet)
 #   UNIVERSE=data/raw/universe.csv ...              # optional index-membership snapshots
-#   STAGES="main baseline ablation msens backtest"  # subset of stages to run
+#   STAGES="main baseline ablation msens variants backtest"  # subset of stages to run
+#   variants: FactorGCL with rank labels, and with WICS mid-level classes ($RAW/industry_wics_m.csv)
 set -euo pipefail
 cd "$(dirname "$0")/.."
 RAW=${RAW:-data/raw}
@@ -34,8 +35,17 @@ if has msens; then                                         # paper Fig. 6
     python scripts/run_rolling.py --config $C --out runs/m$M --resume --set model.n_hidden_factors=$M
   done
 fi
+if has variants; then
+  python scripts/run_rolling.py --config $C --out runs/factorgcl_rank --resume --set data.label_norm=rank
+  if [[ -f "$RAW/industry_wics_m.csv" ]]; then
+    python scripts/prepare_data.py --prices "$RAW/prices.parquet" --industry "$RAW/industry_wics_m.csv" \
+           ${UNIVERSE:+--universe "$UNIVERSE"} --out data/processed_wics_m --start 2013-01-01
+    python scripts/run_rolling.py --config $C --out runs/factorgcl_wics_m --resume --set data.processed_dir=data/processed_wics_m
+  fi
+fi
 if has backtest; then
-  runs=(); for r in runs/factorgcl runs/gru runs/wo_prior runs/wo_hidden runs/wo_alpha_cl runs/wo_cl; do
+  runs=(); for r in runs/factorgcl runs/gru runs/wo_prior runs/wo_hidden runs/wo_alpha_cl runs/wo_cl \
+                    runs/factorgcl_rank runs/factorgcl_wics_m; do
     [[ -f $r/preds_all.parquet ]] && runs+=("$r"); done
   python scripts/run_backtest.py --config $C --out reports/main --runs "${runs[@]}"
 fi

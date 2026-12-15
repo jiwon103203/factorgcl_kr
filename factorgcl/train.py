@@ -48,7 +48,7 @@ def evaluate_days(model, data: CrossSectionData, days) -> float:
             continue
         b = data.day(int(t))
         y_hat, _ = model(b["x"], b["beta"])
-        ics.append(pearson_cols(y_hat, b["y"]).cpu().numpy())
+        ics.append(pearson_cols(y_hat, b["y_eval"]).cpu().numpy())
     if not ics:
         return float("nan")
     return float(np.nanmean(np.stack(ics)))
@@ -116,7 +116,7 @@ def predict_days(model, data: CrossSectionData, days) -> pd.DataFrame:
         b = data.day(t)
         y_hat, _ = model(b["x"], b["beta"])
         cols = {"date": np.repeat(data.panel.dates[t], len(b["idx"])), "code": data.panel.codes[b["idx"].cpu().numpy()]}
-        yh, y, yr = y_hat.cpu().numpy(), b["y"].cpu().numpy(), b["y_raw"].cpu().numpy()
+        yh, y, yr = y_hat.cpu().numpy(), b["y_eval"].cpu().numpy(), b["y_raw"].cpu().numpy()
         for j, h in enumerate(hs):
             cols[f"pred_{h}"] = yh[:, j]
             cols[f"label_{h}"] = y[:, j]

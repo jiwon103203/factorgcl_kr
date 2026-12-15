@@ -41,7 +41,7 @@ def make_export(path):
 def test_convert_dataguide(tmp_path):
     src = tmp_path / "export.xlsx"
     make_export(src)
-    stats = convert_dataguide(src, tmp_path / "prices.parquet", industry_item="업종", log=lambda m: None)
+    stats = convert_dataguide(src, tmp_path / "prices.parquet", {"업종": tmp_path / "industry.csv"}, log=lambda m: None)
     df = pd.read_parquet(tmp_path / "prices.parquet")
     assert stats["stocks"] == 2 and stats["stocks_with_prices"] == 1
     assert len(df) == 3 and set(df["code"]) == {"A000020"}             # empty-close days dropped
@@ -50,5 +50,27 @@ def test_convert_dataguide(tmp_path):
     assert {"open", "high", "low", "close", "volume", "value", "mktcap"} <= set(df.columns)
     ind = pd.read_csv(tmp_path / "industry.csv")
     assert ind["industry"].tolist() == ["제약", "바이오"]                    # change points only
+    assert stats["industry_files"]["업종"]["changes"] == 1
+
+
+def test_industry_only_sheet_with_gaps(tmp_path):
+    dates = [dt.datetime(2024, 1, d) for d in (2, 3, 4, 5, 8)]
+    wb = openpyxl.Workbook()
+    ws = wb.active
+    ws.title = "prices"
+    ws.append(["Code"])
+    ws2 = wb.create_sheet("Sheet2")
+    ws2.append(["Code", "Name", "Item Code", "Unit", "Base Date", None, *dates])
+    ws2.append(["A000020", "x", "R200300", "Txt", None, "WICS업종명(소)", None, "제약", "제약", None, None])
+    ws2.append(["A000030", "y", "R200300", "Txt", None, "WICS업종명(소)", "은행", "은행", "은행", "은행", "은행"])
+    wb.save(tmp_path / "e.xlsx")
+    out = tmp_path / "ind.csv"
+    stats = convert_dataguide(tmp_path / "e.xlsx", None, {"WICS업종명(소)": out}, sheet="Sheet2", log=lambda m: None)
+    ind = pd.read_csv(out, dtype={"industry": str}, keep_default_na=False)
+    a = ind[ind["code"] == "A000020"]
+    assert a["industry"].tolist() == ["제약", ""]                          # listed 3rd, gap from 5th
+    assert len(ind[ind["code"] == "A000030"]) == 1
+    assert not (tmp_path / "prices.parquet").exists()
+    assert stats["industry_files"]["WICS업종명(소)"]["classes"] == 2
     assert normalise_market(pd.Series(["KS", "KQ", "KN", "K-OTC", "EX"])).tolist() == \
         ["KOSPI", "KOSDAQ", "OTHER", "OTHER", "OTHER"]

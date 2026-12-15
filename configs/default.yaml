@@ -7,6 +7,7 @@ data:
   horizons: [1, 5, 10, 20]
   min_traded_ratio: 0.9   # (assumed)
   label_winsor: 0.01      # (assumed)
+  label_norm: zscore      # paper; "rank" = cross-sectional rank target (evaluation stays on z-scored labels)
   feature_clip: 3.0       # (assumed, Qlib RobustZScoreNorm)
   norm_fit_days: 250
   min_stocks: 50

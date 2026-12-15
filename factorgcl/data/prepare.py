@@ -243,9 +243,12 @@ def prepare_panel(
     if not {"code", "industry"} <= set(ind.columns):
         raise ValueError(f"industry file needs columns code, industry; got {list(ind.columns)}")
     ind["code"] = normalise_code(ind["code"])
-    ind["industry"] = ind["industry"].astype(str).str.strip()
-    industry_names = sorted(ind["industry"].unique().tolist())
+    ind["industry"] = ind["industry"].astype("string").str.strip()
+    blank = ind["industry"].isna() | ind["industry"].isin(["", "nan", "None"])
+    industry_names = sorted(ind.loc[~blank, "industry"].unique().tolist())
+    # a blank entry is an explicit "no classification from this date" (-1), not a missing snapshot
     ind["ind_id"] = ind["industry"].map({n: i for i, n in enumerate(industry_names)}).astype(float)
+    ind.loc[blank, "ind_id"] = -1.0
     if industry_path is None:
         industry = pd.DataFrame(np.nan, index=dates, columns=codes)
         report["industry_mode"] = "NONE: no industry file -> the prior-beta module gets no hyperedges"

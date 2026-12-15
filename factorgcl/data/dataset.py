@@ -137,6 +137,19 @@ class CrossSectionData:
             out[ok, j] = p1[ok] / p0[ok] - 1.0
         return out
 
+    @staticmethod
+    def rank_labels(y: torch.Tensor) -> torch.Tensor:
+        """Cross-sectional rank -> uniform(-0.5, 0.5) * sqrt(12): zero mean, unit variance (Qlib CSRankNorm)."""
+        out = torch.full_like(y, float("nan"))
+        for j in range(y.shape[1]):
+            m = torch.isfinite(y[:, j])
+            n = int(m.sum())
+            if n < 3:
+                continue
+            r = torch.argsort(torch.argsort(y[m, j])).to(y.dtype)
+            out[m, j] = ((r + 0.5) / n - 0.5) * (12 ** 0.5)
+        return out
+
     def standardize_labels(self, y: torch.Tensor) -> torch.Tensor:
         q = self.cfg.label_winsor
         out = torch.full_like(y, float("nan"))
@@ -164,7 +177,9 @@ class CrossSectionData:
         known = ind >= 0
         beta[known, ind[known]] = 1.0
         y_raw = self.raw_labels(t, idx)
-        out = {"t": t, "idx": idx, "x": x, "beta": beta, "y": self.standardize_labels(y_raw), "y_raw": y_raw}
+        y_eval = self.standardize_labels(y_raw)
+        y = self.rank_labels(y_raw) if self.cfg.label_norm == "rank" else y_eval
+        out = {"t": t, "idx": idx, "x": x, "beta": beta, "y": y, "y_eval": y_eval, "y_raw": y_raw}
         if with_future:
             F = self.cfg.future_len
             mask = self.future_ok[t, idx]
