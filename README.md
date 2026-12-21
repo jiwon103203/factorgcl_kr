@@ -20,7 +20,7 @@ x (60일 × 6피처) ─ GRU+BN ─ e_s ─┬─ HyperGCN(업종 0/1 하이퍼�
 factorgcl/
   config.py            설정(dataclass ↔ YAML)
   data/prepare.py      사용자 원본 파일 → 날짜×종목 패널(panel.npz)
-  data/panel.py        패널 로더
+  data/panel.py        패널 로더, 시가총액 평균·제한 마스크
   data/dataset.py      하루 단면 입력: x, x′, β, 라벨 (미래 정보 차단)
   data/synthetic.py    검증용 합성 데이터 생성기
   model/layers.py      HyperGCN(식 1), GRU 특징추출기
@@ -61,7 +61,7 @@ tests/                 pytest: HyperGCN 수식, 누수, 데이터 규칙, 백테
 | `volume` | 필수 | **수정거래량**. 거래정지일은 0이거나 행이 없어도 됨 | 수정거래량, 거래량 |
 | `market` | 필수* | `KOSPI`/`KOSDAQ`(유가증권시장·코스닥, DataGuide의 `KS`/`KQ`도 인식. 코넥스·K-OTC·`EX`는 학습 제외). **일자별 값**이라 이전상장이 반영됨 | 시장구분, 시장 |
 | `value` | 강력 권장 | 거래대금(원). VWAP = 거래대금 / 수정거래량 | 거래대금 |
-| `mktcap` | 권장 | 시가총액. 대형주 유니버스를 정할 때 씀(없으면 거래대금) | 시가총액 |
+| `mktcap` | 권장 | 시가총액(**원 단위**). 대형주 유니버스와 [시가총액 제한](#시가총액-제한)에 씀(없으면 대형주 유니버스는 거래대금으로 정함) | 시가총액 |
 | `name` | 권장 | 종목명. 우선주·스팩·리츠·ETF 제외에 씀 | 종목명 |
 | `vwap` | 선택 | VWAP를 직접 줄 때 | |
 | `exclude` | 선택 | 1/True인 행은 제외(관리종목 등을 빼고 싶을 때) | 제외 |
@@ -155,6 +155,7 @@ python scripts/run_backtest.py --config configs/default.yaml --out reports/main 
 - `--set section.key=value`로 설정을 덮어씁니다. 예: `model.n_hidden_factors=64`, `train.device=cuda:1`,
   `train.max_train_days=600`(에폭당 표본 일수 제한, 속도 조절용).
 - `--resume`을 주면 연도별 구간 중 이미 끝난 것은 건너뜁니다.
+- 시가총액으로 종목을 거르려면 `data.min_mktcap`, `data.max_mktcap`을 씁니다(아래 [시가총액 제한](#시가총액-제한)).
 - 산출물:
   - `runs/<이름>/`: 구간별 `model.pt`, `preds.parquet`(종목·일자별 예측, 표준화 라벨, 원수익률), `train_info.json`과
     전체 `preds_all.parquet`, `ic_summary.csv`, `log.txt`
@@ -169,11 +170,35 @@ python scripts/run_backtest.py --config configs/default.yaml --out reports/main 
 - GPU에서는 훨씬 빠를 것으로 예상하지만 측정하지는 않았습니다.
 따라서 본 실험은 GPU에서 돌리는 것을 전제로 합니다.
 
+### 시가총액 제한
+
+유니버스에 시가총액 하한·상한을 둘 수 있습니다. 단위는 **억원**이고 0이면 제한이 없습니다(기본값).
+판단 기준은 t일까지의 시가총액 평균이라 t일 종가 이후의 정보는 쓰지 않습니다.
+
+| 설정 | 적용 대상 | 평균 기간 |
+|---|---|---|
+| `data.min_mktcap`, `data.max_mktcap` | 학습·검증·예측 단면 전체. IC도 이 종목들로 계산 | `data.mktcap_window`(기본 20일) |
+| `backtest.universes.<이름>.min_mktcap`, `.max_mktcap` | 해당 백테스트 유니버스(벤치마크 포함) | `backtest.size_window`(기본 20일) |
+
+```bash
+python scripts/run_rolling.py --config configs/default.yaml --out runs/factorgcl_500eok --resume --set data.min_mktcap=500
+```
+- `data.min_mktcap=500`이면 시가총액 500억원 미만 종목을 학습에서도, 예측에서도 뺍니다. 그 결과 횡단면 라벨
+  표준화도 남은 종목끼리 합니다. 학습 로그 첫머리에 하루 평균 종목 수가 몇 개에서 몇 개로 줄었는지 찍힙니다.
+- 백테스트 유니버스에서는 시가총액 제한을 먼저 적용하고 그 안에서 `size` 상위 N개를 고릅니다. 예를 들어
+  `{market: KOSDAQ, size: 150, max_mktcap: 10000}`은 "시가총액 1조원 이하 코스닥 종목 중 상위 150개"입니다.
+  구성종목 파일(`membership`)과 함께 쓰면 두 조건을 모두 만족하는 종목만 남습니다.
+- 학습 쪽에만 제한을 걸면 예측은 제한을 통과한 종목에만 있지만, `size: 0`인 백테스트 유니버스의 벤치마크에는
+  작은 종목이 그대로 들어갑니다. 비교를 맞추려면 백테스트 유니버스에도 같은 제한을 겁니다.
+- `mktcap` 컬럼이 없거나 원 단위가 아니면(중앙값이 10억원 미만이면 백만원·천원 단위로 보고) 오류를 냅니다.
+  시가총액 값이 없는 종목은 제한을 통과하지 못합니다.
+- 금액 기준이라 같은 500억원이라도 2014년과 2025년의 시장 내 위치가 다릅니다.
+
 ## 논문 설정과의 대응
 
 | 항목 | 논문 (중국 A주) | 이 구현 (코스피·코스닥) |
 |---|---|---|
-| 종목 | 5,028개(거래정지·이상 종목 제외) | 코스피+코스닥 보통주, 상장폐지 포함. 매일 60일 중 90% 이상 거래된 종목 |
+| 종목 | 5,028개(거래정지·이상 종목 제외) | 코스피+코스닥 보통주, 상장폐지 포함. 매일 60일 중 90% 이상 거래된 종목(선택: 시가총액 제한) |
 | 기간 | 2014-01 ~ 2023-06, 테스트 2020-01 ~ 2023-06 | 2013-01 ~ 최신, 테스트 2020-01 ~ 2026 |
 | 분할 | 학습 5년 : 검증 1년 : 테스트 2년, 롤링 | 학습 5년 : 검증 1년, 테스트 1년씩 매년 재학습(논문의 재학습 주기는 미공개) |
 | 입력 x | 60일 × (시·고·저·종·VWAP·거래량) | 동일 |

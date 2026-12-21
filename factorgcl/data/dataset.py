@@ -11,6 +11,9 @@ Features (Alpha360-style, normalised per window):
   log(open|high|low|close|vwap of day k / close of the window's last day), and
   log1p(volume of day k) - mean_k log1p(volume)          (mean of logs is robust to zero-volume days)
 followed by a robust z-score (median / MAD) fitted on the training days only, clipped to ±clip.
+
+Eligible on day t: listed for the whole lookback, traded on t and on >= min_traded_ratio of the lookback days,
+on KOSPI / KOSDAQ, and (optional) with a trailing mean market cap inside [min_mktcap, max_mktcap] 억원.
 """
 from __future__ import annotations
 
@@ -18,7 +21,7 @@ import numpy as np
 import torch
 
 from ..config import DataConfig
-from .panel import Panel
+from .panel import Panel, mktcap_band
 
 N_FEATURES = 6
 
@@ -63,6 +66,17 @@ class CrossSectionData:
             & (traded_cnt >= int(np.ceil(cfg.min_traded_ratio * L)))
             & ((market == 1) | (market == 2))
         )
+        self.universe_note = ""
+        band = mktcap_band(panel, cfg.min_mktcap, cfg.max_mktcap, cfg.mktcap_window)
+        if band is not None:
+            base = self.eligible
+            self.eligible = base & torch.from_numpy(band).to(self.device)
+            days = base.any(dim=1)
+            before, after = (float(m[days].sum(dim=1).float().mean()) if bool(days.any()) else 0.0
+                             for m in (base, self.eligible))
+            lo, hi = (f"{float(v):g}" if float(v or 0) else "-" for v in (cfg.min_mktcap, cfg.max_mktcap))
+            self.universe_note = (f"market-cap limit {lo} ~ {hi} 억원 ({cfg.mktcap_window}d mean): "
+                                  f"{before:.0f} -> {after:.0f} stocks per day")
         # future window [t+1, t+F] must be fully listed and mostly traded (shift counts by F)
         f_listed = _window_count(self.listed, F)
         f_traded = _window_count(self.traded, F)

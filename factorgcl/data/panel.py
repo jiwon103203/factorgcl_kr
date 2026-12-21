@@ -9,6 +9,7 @@ import numpy as np
 import pandas as pd
 
 MARKET_IDS = {"KOSPI": 1, "KOSDAQ": 2}
+EOK = 1e8  # 1억원: market-cap limits in the config are in 억원, the mktcap column is in 원
 
 
 @dataclass
@@ -61,3 +62,47 @@ class Panel:
             names=z["names"] if "names" in z.files else None,
             universes=universes,
         )
+
+
+def size_panel(panel: Panel, metric: str, window: int) -> np.ndarray:
+    """(T, N) mean of the size metric over the trailing `window` days up to and including t (NaN if unlisted)."""
+    if metric == "auto":
+        metric = "mktcap" if panel.mktcap is not None else "value"
+    if metric == "mktcap":
+        if panel.mktcap is None:
+            raise ValueError("size_metric=mktcap but the panel has no mktcap column")
+        raw = np.where(panel.listed, panel.mktcap, np.nan)
+    elif metric == "value":
+        raw = np.where(panel.listed, panel.value, np.nan)
+    else:
+        raise ValueError(metric)
+    return pd.DataFrame(raw).rolling(window, min_periods=1).mean().to_numpy()
+
+
+def mktcap_band(panel: Panel, min_eok: float = 0, max_eok: float = 0, window: int = 20) -> np.ndarray | None:
+    """(T, N) bool: listed and the trailing `window`-day mean market cap lies in [min_eok, max_eok] 억원.
+
+    A bound of 0 is no bound; returns None when neither is set.  Uses data up to the close of t only.
+    A stock without a market cap fails an active bound."""
+    lo, hi = float(min_eok or 0), float(max_eok or 0)
+    if lo < 0 or hi < 0 or (hi and lo > hi):
+        raise ValueError(f"invalid market-cap limits min={min_eok} max={max_eok} (억원; 0 = no bound)")
+    if not lo and not hi:
+        return None
+    if panel.mktcap is None:
+        raise ValueError("a market-cap limit needs the mktcap (시가총액) column in the prices file")
+    cap = size_panel(panel, "mktcap", window)
+    seen = cap[panel.listed]
+    seen = seen[np.isfinite(seen)]
+    if not seen.size:
+        raise ValueError("the mktcap column is empty: cannot apply a market-cap limit")
+    med = float(np.median(seen))
+    if med < 1e9:  # a listed Korean stock is worth well over 10억원; 백만원 / 천원 units land far below
+        raise ValueError(f"median market cap is {med:,.0f}: the mktcap column does not look like 원. "
+                         "Convert it to 원 before prepare_data.py (limits are given in 억원).")
+    ok = panel.listed & np.isfinite(cap)
+    if lo:
+        ok &= cap >= lo * EOK
+    if hi:
+        ok &= cap <= hi * EOK
+    return ok

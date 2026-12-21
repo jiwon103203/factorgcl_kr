@@ -18,34 +18,27 @@ import numpy as np
 import pandas as pd
 
 from .config import BacktestConfig, UniverseSpec
-from .data.panel import MARKET_IDS, Panel
+from .data.panel import MARKET_IDS, Panel, mktcap_band, size_panel
 
 
 # ----------------------------------------------------------------- universe
-def size_panel(panel: Panel, metric: str, window: int) -> np.ndarray:
-    if metric == "auto":
-        metric = "mktcap" if panel.mktcap is not None else "value"
-    if metric == "mktcap":
-        if panel.mktcap is None:
-            raise ValueError("size_metric=mktcap but the panel has no mktcap column")
-        raw = np.where(panel.listed, panel.mktcap, np.nan)
-    elif metric == "value":
-        raw = np.where(panel.listed, panel.value, np.nan)
-    else:
-        raise ValueError(metric)
-    return pd.DataFrame(raw).rolling(window, min_periods=1).mean().to_numpy()
-
-
 def universe_mask(panel: Panel, spec: UniverseSpec, metric: str = "auto", window: int = 20) -> np.ndarray:
-    """(T, N) bool, decided with information up to and including day t."""
+    """(T, N) bool, decided with information up to and including day t.
+
+    The market-cap limits (min_mktcap / max_mktcap, 억원, trailing `window`-day mean) are applied first, so
+    `size` picks the top N among the stocks that pass them."""
+    band = mktcap_band(panel, spec.min_mktcap, spec.max_mktcap, window)
     if spec.membership:
         if spec.membership not in panel.universes:
             raise KeyError(f"universe {spec.membership!r} not in panel; available {sorted(panel.universes)}")
-        return panel.universes[spec.membership].copy()
+        m = panel.universes[spec.membership].copy()
+        return m if band is None else m & band
     if spec.market.upper() == "ALL":
         mk = (panel.market == 1) | (panel.market == 2)
     else:
         mk = panel.market == MARKET_IDS[spec.market.upper()]
+    if band is not None:
+        mk = mk & band
     size = np.where(mk & panel.listed, size_panel(panel, metric, window), np.nan)
     if spec.size <= 0:
         return mk & panel.listed

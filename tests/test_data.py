@@ -7,7 +7,7 @@ import pytest
 
 from factorgcl.config import DataConfig, RollingConfig
 from factorgcl.data.dataset import CrossSectionData
-from factorgcl.data.panel import Panel
+from factorgcl.data.panel import EOK, Panel, size_panel
 from factorgcl.data.prepare import normalise_code, prepare_panel
 from factorgcl.rolling import lookahead_gap, make_windows
 
@@ -149,3 +149,43 @@ def test_blank_industry_means_unclassified(small_raw, tmp_path):
     j = list(p.codes).index("100020")
     assert p.industry[299, j] >= 0 and (p.industry[300:, j] == -1).all()
     assert "" not in p.industry_names and "nan" not in p.industry_names
+
+
+def test_mktcap_limit_on_training_universe(small_panel_dir):
+    p = Panel.load(small_panel_dir)
+    t = 200
+    base = CrossSectionData(p, DataConfig())
+    cap = size_panel(p, "mktcap", 20)[t]
+    e0 = base.eligible[t].numpy()
+    cut = float(np.median(cap[e0])) / EOK                       # 억원; about half of the cross-section
+    lo = CrossSectionData(p, DataConfig(min_mktcap=cut))
+    hi = CrossSectionData(p, DataConfig(max_mktcap=cut))
+    e_lo, e_hi = lo.eligible[t].numpy(), hi.eligible[t].numpy()
+    assert 0 < e_lo.sum() < e0.sum() and not (e_lo & ~e0).any()
+    assert (cap[e_lo] >= cut * EOK).all() and (cap[e0 & ~e_lo] < cut * EOK).all()
+    assert ((e_lo | e_hi) == e0).all()                           # the two halves cover the unfiltered universe
+    assert "stocks per day" in lo.universe_note and base.universe_note == ""
+    lo.set_normalizer(np.zeros(6), np.ones(6))
+    assert lo.day(t)["idx"].numel() == e_lo.sum()
+
+
+def test_mktcap_limit_uses_no_future_data(small_panel_dir):
+    p = Panel.load(small_panel_dir)
+    t = 200
+    cfg = DataConfig(min_mktcap=float(np.nanmedian(p.mktcap[t])) / EOK)
+    fields = ("open", "high", "low", "close", "vwap", "volume", "mktcap")
+    a = CrossSectionData(p, cfg)
+    b = CrossSectionData(_perturbed(p, t + 1, fields=fields), cfg)
+    assert bool((a.eligible[t] == b.eligible[t]).all())
+    c = CrossSectionData(_perturbed(p, t, fields=("mktcap",)), cfg)  # day t itself is known at its close
+    assert not bool((a.eligible[t] == c.eligible[t]).all())
+
+
+def test_mktcap_limit_checks_the_column(small_panel_dir):
+    p = Panel.load(small_panel_dir)
+    with pytest.raises(ValueError, match="mktcap"):
+        CrossSectionData(dataclasses.replace(p, mktcap=None), DataConfig(min_mktcap=500))
+    with pytest.raises(ValueError, match="원"):                   # 백만원 units
+        CrossSectionData(dataclasses.replace(p, mktcap=p.mktcap / 1e6), DataConfig(min_mktcap=500))
+    with pytest.raises(ValueError, match="invalid"):
+        CrossSectionData(p, DataConfig(min_mktcap=1000, max_mktcap=500))
