@@ -11,6 +11,9 @@ data:
   feature_clip: 3.0       # (assumed, Qlib RobustZScoreNorm)
   norm_fit_days: 250
   min_stocks: 50
+  min_mktcap: 0           # market-cap floor of the training / prediction stocks, 억원 (500 = 500억원); 0 = none
+  max_mktcap: 0           # market-cap ceiling, 억원; 0 = none
+  mktcap_window: 20       # judged on the trailing mean up to t, so stocks near a bound do not flip daily
 model:
   model_type: factorgcl
   hidden: 64              # (assumed)
@@ -54,3 +57,6 @@ backtest:
     kosdaq_top150:  {market: KOSDAQ, size: 150, membership: ""}  # ~ KOSDAQ150 (CSI500 analogue)
     # With an index-membership file (prepare_data.py --universe), use e.g.
     # kospi200: {market: KOSPI, size: 0, membership: KOSPI200}
+    # Market-cap limits in 억원 (size_window-day mean), applied before the top-N cut, e.g.
+    # kosdaq_500eok: {market: KOSDAQ, size: 0, min_mktcap: 500}                  # all KOSDAQ >= 500억원
+    # all_mid:       {market: ALL, size: 0, min_mktcap: 1000, max_mktcap: 10000}  # 1천억 ~ 1조원

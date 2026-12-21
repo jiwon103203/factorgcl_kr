@@ -22,6 +22,11 @@ class DataConfig:
     feature_clip: float = 3.0     # robust z-score clip for input features
     norm_fit_days: int = 250      # number of training days sampled to fit the feature normaliser
     min_stocks: int = 50          # skip days whose cross-section is smaller than this
+    # market-cap limits on the training / prediction cross-section, in 억원 (the mktcap column is in 원);
+    # judged on the trailing `mktcap_window`-day mean up to t.  0 = no bound.
+    min_mktcap: float = 0
+    max_mktcap: float = 0
+    mktcap_window: int = 20
 
 
 @dataclass
@@ -70,6 +75,8 @@ class UniverseSpec:
     market: str = "KOSPI"          # KOSPI | KOSDAQ | ALL
     size: int = 200                # top-N by size metric (ignored when a membership file provides it)
     membership: str = ""           # name of a universe column from the optional universe file
+    min_mktcap: float = 0          # 억원, 0 = no bound; applied before the top-N cut (and to membership)
+    max_mktcap: float = 0          # 억원, 0 = no bound
 
 
 @dataclass

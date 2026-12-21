@@ -46,6 +46,8 @@ def main():
     windows = make_windows(panel.dates, cfg.rolling, cfg.data)
     log(f"device={device}  panel={panel.shape}  industries={panel.n_industries}  model={cfg.model.model_type}  "
         f"args={' '.join(sys.argv[1:])}")
+    if data.universe_note:
+        log(data.universe_note)
     for w in windows:
         log(w.describe(panel.dates))
     if panel.n_industries == 0 and cfg.model.model_type == "factorgcl" and cfg.model.use_prior:
