@@ -26,6 +26,9 @@ class DataConfig:
     # judged on the trailing `mktcap_window`-day mean up to t.  0 = no bound.
     min_mktcap: float = 0
     max_mktcap: float = 0
+    # keep only the N largest KOSPI + KOSDAQ stocks (combined) by the same trailing mean, ranked among the
+    # listed stocks inside the 억원 limits, as the backtest universe {market: ALL, size: N}.  0 = no limit.
+    top_n_mktcap: int = 0
     mktcap_window: int = 20
 
 

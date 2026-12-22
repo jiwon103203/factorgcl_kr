@@ -13,6 +13,7 @@ data:
   min_stocks: 50
   min_mktcap: 0           # market-cap floor of the training / prediction stocks, 억원 (500 = 500억원); 0 = none
   max_mktcap: 0           # market-cap ceiling, 억원; 0 = none
+  top_n_mktcap: 0         # keep only the N largest KOSPI+KOSDAQ stocks (after the 억원 limits); 0 = none
   mktcap_window: 20       # judged on the trailing mean up to t, so stocks near a bound do not flip daily
 model:
   model_type: factorgcl

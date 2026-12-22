@@ -5,7 +5,7 @@ import numpy as np
 import pandas as pd
 import pytest
 
-from factorgcl.config import DataConfig, RollingConfig
+from factorgcl.config import DataConfig, RollingConfig, load_config
 from factorgcl.data.dataset import CrossSectionData
 from factorgcl.data.panel import EOK, Panel, size_panel
 from factorgcl.data.prepare import normalise_code, prepare_panel
@@ -189,3 +189,62 @@ def test_mktcap_limit_checks_the_column(small_panel_dir):
         CrossSectionData(dataclasses.replace(p, mktcap=p.mktcap / 1e6), DataConfig(min_mktcap=500))
     with pytest.raises(ValueError, match="invalid"):
         CrossSectionData(p, DataConfig(min_mktcap=1000, max_mktcap=500))
+
+
+def test_top_n_mktcap_on_training_universe(small_panel_dir):
+    from factorgcl.backtest import universe_mask
+    from factorgcl.config import UniverseSpec
+
+    p = Panel.load(small_panel_dir)
+    n = 30
+    base = CrossSectionData(p, DataConfig(min_stocks=10))
+    top = CrossSectionData(p, DataConfig(top_n_mktcap=n, min_stocks=10))
+    e0, e1 = base.eligible.numpy(), top.eligible.numpy()
+    days = e0.any(axis=1)
+    assert not (e1 & ~e0).any() and (e1.sum(axis=1) <= n).all()
+    assert (e1.sum(axis=1)[days] < e0.sum(axis=1)[days]).all()
+    # the same stocks as the backtest universe {market: ALL, size: n}, minus the ineligible ones
+    uni = universe_mask(p, UniverseSpec(market="ALL", size=n), metric="mktcap", window=20)
+    assert (e1 == (e0 & uni)).all()
+    cap = size_panel(p, "mktcap", 20)
+    t = 200
+    assert cap[t][e1[t]].min() >= cap[t][e0[t] & ~e1[t]].max()   # every kept stock outranks every dropped one
+    assert "top 30" in top.universe_note and "stocks per day" in top.universe_note
+
+
+def test_top_n_mktcap_applies_after_the_eok_limits(small_panel_dir):
+    p = Panel.load(small_panel_dir)
+    t = 200
+    cap = size_panel(p, "mktcap", 20)
+    base = CrossSectionData(p, DataConfig(min_stocks=10))
+    hi = float(np.sort(cap[t][base.eligible[t].numpy()])[-5]) / EOK   # drop the 4 largest stocks on day t
+    both = CrossSectionData(p, DataConfig(max_mktcap=hi, top_n_mktcap=20, min_stocks=10))
+    e = both.eligible[t].numpy()
+    assert 0 < e.sum() <= 20 and (cap[t][e] <= hi * EOK).all()
+    assert "억원" in both.universe_note and "top 20" in both.universe_note
+
+
+def test_top_n_mktcap_uses_no_future_data(small_panel_dir):
+    p = Panel.load(small_panel_dir)
+    t = 200
+    cfg = DataConfig(top_n_mktcap=30, min_stocks=10)
+    a = CrossSectionData(p, cfg)
+    b = CrossSectionData(_perturbed(p, t + 1, fields=("open", "high", "low", "close", "vwap", "volume", "mktcap")), cfg)
+    assert bool((a.eligible[t] == b.eligible[t]).all())
+    j = int(np.flatnonzero(CrossSectionData(p, DataConfig(min_stocks=10)).eligible[t].numpy() & ~a.eligible[t].numpy())[0])
+    cap = p.mktcap.copy()
+    cap[t, j] *= 1000                                            # day t itself is known at its close
+    c = CrossSectionData(dataclasses.replace(p, mktcap=cap), cfg)
+    assert bool(c.eligible[t, j]) and not bool(a.eligible[t, j])
+
+
+def test_top_n_mktcap_checks(small_panel_dir):
+    p = Panel.load(small_panel_dir)
+    with pytest.raises(ValueError, match="mktcap"):
+        CrossSectionData(dataclasses.replace(p, mktcap=None), DataConfig(top_n_mktcap=30, min_stocks=10))
+    with pytest.raises(ValueError, match="min_stocks"):
+        CrossSectionData(p, DataConfig(top_n_mktcap=30))          # default min_stocks = 50
+    with pytest.raises(ValueError, match="invalid"):
+        CrossSectionData(p, DataConfig(top_n_mktcap=-1, min_stocks=10))
+    cfg = load_config(None, ["data.top_n_mktcap=300"])
+    assert cfg.data.top_n_mktcap == 300 and cfg.data.min_mktcap == 0

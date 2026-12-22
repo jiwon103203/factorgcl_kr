@@ -106,3 +106,31 @@ def mktcap_band(panel: Panel, min_eok: float = 0, max_eok: float = 0, window: in
     if hi:
         ok &= cap <= hi * EOK
     return ok
+
+
+def top_n_mask(size: np.ndarray, pool: np.ndarray, n: int) -> np.ndarray:
+    """(T, N) bool: on each day, the `n` stocks of `pool` with the largest `size` (NaN is never picked)."""
+    s = np.where(pool, size, np.nan)
+    order = np.argsort(-np.nan_to_num(s, nan=-np.inf), axis=1, kind="stable")    # descending, NaN last
+    ranks = np.empty_like(order)
+    ranks[np.arange(s.shape[0])[:, None], order] = np.arange(s.shape[1])[None, :]
+    return (ranks < n) & np.isfinite(s)
+
+
+def mktcap_top_n(panel: Panel, n: int, window: int = 20, band: np.ndarray | None = None) -> np.ndarray | None:
+    """(T, N) bool: the `n` largest KOSPI + KOSDAQ stocks (combined) by trailing `window`-day mean market cap.
+
+    Ranked among the stocks listed on day t (inside `band` when given), as the backtest universe
+    {market: ALL, size: n} does, so a stock keeps its rank on a halted day.  n = 0 is no limit (None).
+    Uses data up to the close of t only."""
+    n = int(n or 0)
+    if n < 0:
+        raise ValueError(f"invalid market-cap rank limit top_n_mktcap={n} (0 = none)")
+    if not n:
+        return None
+    if panel.mktcap is None:
+        raise ValueError("a market-cap rank limit (top_n_mktcap) needs the mktcap (시가총액) column")
+    pool = panel.listed & ((panel.market == 1) | (panel.market == 2))
+    if band is not None:
+        pool = pool & band
+    return top_n_mask(size_panel(panel, "mktcap", window), pool, n)

@@ -155,7 +155,8 @@ python scripts/run_backtest.py --config configs/default.yaml --out reports/main 
 - `--set section.key=value`로 설정을 덮어씁니다. 예: `model.n_hidden_factors=64`, `train.device=cuda:1`,
   `train.max_train_days=600`(에폭당 표본 일수 제한, 속도 조절용).
 - `--resume`을 주면 연도별 구간 중 이미 끝난 것은 건너뜁니다.
-- 시가총액으로 종목을 거르려면 `data.min_mktcap`, `data.max_mktcap`을 씁니다(아래 [시가총액 제한](#시가총액-제한)).
+- 시가총액으로 종목을 거르려면 `data.min_mktcap`, `data.max_mktcap`(금액), `data.top_n_mktcap`(순위)을 씁니다
+  (아래 [시가총액 제한](#시가총액-제한)).
 - 산출물:
   - `runs/<이름>/`: 구간별 `model.pt`, `preds.parquet`(종목·일자별 예측, 표준화 라벨, 원수익률), `train_info.json`과
     전체 `preds_all.parquet`, `ic_summary.csv`, `log.txt`
@@ -172,13 +173,15 @@ python scripts/run_backtest.py --config configs/default.yaml --out reports/main 
 
 ### 시가총액 제한
 
-유니버스에 시가총액 하한·상한을 둘 수 있습니다. 단위는 **억원**이고 0이면 제한이 없습니다(기본값).
-판단 기준은 t일까지의 시가총액 평균이라 t일 종가 이후의 정보는 쓰지 않습니다.
+유니버스에 시가총액 하한·상한(금액)이나 순위 제한을 둘 수 있습니다. 금액 단위는 **억원**이고 0이면 제한이
+없습니다(기본값). 판단 기준은 t일까지의 시가총액 평균이라 t일 종가 이후의 정보는 쓰지 않습니다.
 
 | 설정 | 적용 대상 | 평균 기간 |
 |---|---|---|
 | `data.min_mktcap`, `data.max_mktcap` | 학습·검증·예측 단면 전체. IC도 이 종목들로 계산 | `data.mktcap_window`(기본 20일) |
+| `data.top_n_mktcap` | 위와 같음. 매일 시가총액 상위 N개만 남김 | `data.mktcap_window`(기본 20일) |
 | `backtest.universes.<이름>.min_mktcap`, `.max_mktcap` | 해당 백테스트 유니버스(벤치마크 포함) | `backtest.size_window`(기본 20일) |
+| `backtest.universes.<이름>.size` | 위와 같음. 매일 상위 N개만 남김 | `backtest.size_window`(기본 20일) |
 
 ```bash
 python scripts/run_rolling.py --config configs/default.yaml --out runs/factorgcl_500eok --resume --set data.min_mktcap=500
@@ -192,7 +195,26 @@ python scripts/run_rolling.py --config configs/default.yaml --out runs/factorgcl
   작은 종목이 그대로 들어갑니다. 비교를 맞추려면 백테스트 유니버스에도 같은 제한을 겁니다.
 - `mktcap` 컬럼이 없거나 원 단위가 아니면(중앙값이 10억원 미만이면 백만원·천원 단위로 보고) 오류를 냅니다.
   시가총액 값이 없는 종목은 제한을 통과하지 못합니다.
-- 금액 기준이라 같은 500억원이라도 2014년과 2025년의 시장 내 위치가 다릅니다.
+- 금액 기준이라 같은 500억원이라도 2014년과 2025년의 시장 내 위치가 다릅니다. 시기와 상관없이 시장 내 위치를
+  맞추려면 아래 순위 기준을 씁니다.
+
+**순위 기준** (`data.top_n_mktcap`)
+```bash
+python scripts/run_rolling.py --config configs/default.yaml --out runs/factorgcl_top300 --resume --set data.top_n_mktcap=300
+```
+```bash
+python scripts/run_backtest.py --config configs/default.yaml --runs runs/factorgcl_top300 --out reports/top300 --set 'backtest.universes.all_top300={market: ALL, size: 300}'
+```
+- 매일 코스피·코스닥을 **합쳐서** 시가총액(20일 평균) 상위 N개만 학습·검증·예측에 씁니다. 순위는 그날 상장된
+  코스피·코스닥 종목 사이에서 매기므로, 백테스트 유니버스 `{market: ALL, size: N}`과 같은 종목 집합입니다.
+  거래정지일에도 순위는 유지됩니다.
+- 금액 제한과 함께 주면 금액 제한을 먼저 적용하고 그 안에서 상위 N개를 고릅니다.
+- 상위 N개 가운데 상장 60거래일 미만이거나 거래일 비율이 모자란 종목은 원래 규칙대로 빠지므로, 하루 종목 수는
+  N보다 조금 적습니다. 실제 수는 학습 로그 첫머리에 찍힙니다.
+- `N`이 `data.min_stocks`(기본 50)보다 작으면 모든 날이 건너뛰어지므로 오류를 냅니다. 원 단위 점검은 하지
+  않지만(순위는 단위와 무관) `mktcap` 컬럼은 있어야 합니다.
+- `run_backtest.py`의 `--set`은 한 번만 쓰고 그 뒤에 항목을 모두 나열합니다. `--set`을 여러 번 쓰면 마지막 것만
+  적용됩니다. 중괄호와 공백이 있으므로 항목마다 작은따옴표로 감쌉니다.
 
 ## 논문 설정과의 대응
 
