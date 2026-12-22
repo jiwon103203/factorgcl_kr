@@ -13,7 +13,8 @@ Features (Alpha360-style, normalised per window):
 followed by a robust z-score (median / MAD) fitted on the training days only, clipped to ±clip.
 
 Eligible on day t: listed for the whole lookback, traded on t and on >= min_traded_ratio of the lookback days,
-on KOSPI / KOSDAQ, and (optional) with a trailing mean market cap inside [min_mktcap, max_mktcap] 억원.
+on KOSPI / KOSDAQ, and (optional) with a trailing mean market cap inside [min_mktcap, max_mktcap] 억원
+and (optional) among the top_n_mktcap largest listed KOSPI + KOSDAQ stocks by that mean.
 """
 from __future__ import annotations
 
@@ -21,7 +22,7 @@ import numpy as np
 import torch
 
 from ..config import DataConfig
-from .panel import Panel, mktcap_band
+from .panel import Panel, mktcap_band, mktcap_top_n
 
 N_FEATURES = 6
 
@@ -67,15 +68,26 @@ class CrossSectionData:
             & ((market == 1) | (market == 2))
         )
         self.universe_note = ""
+        top_n = int(cfg.top_n_mktcap or 0)
+        if 0 < top_n < cfg.min_stocks:
+            raise ValueError(f"top_n_mktcap={top_n} is below min_stocks={cfg.min_stocks}: every day would be skipped")
         band = mktcap_band(panel, cfg.min_mktcap, cfg.max_mktcap, cfg.mktcap_window)
+        top = mktcap_top_n(panel, top_n, cfg.mktcap_window, band)
+        if top is not None:
+            band = top
         if band is not None:
             base = self.eligible
             self.eligible = base & torch.from_numpy(band).to(self.device)
             days = base.any(dim=1)
             before, after = (float(m[days].sum(dim=1).float().mean()) if bool(days.any()) else 0.0
                              for m in (base, self.eligible))
-            lo, hi = (f"{float(v):g}" if float(v or 0) else "-" for v in (cfg.min_mktcap, cfg.max_mktcap))
-            self.universe_note = (f"market-cap limit {lo} ~ {hi} 억원 ({cfg.mktcap_window}d mean): "
+            parts = []
+            if float(cfg.min_mktcap or 0) or float(cfg.max_mktcap or 0):
+                lo, hi = (f"{float(v):g}" if float(v or 0) else "-" for v in (cfg.min_mktcap, cfg.max_mktcap))
+                parts.append(f"{lo} ~ {hi} 억원")
+            if top_n:
+                parts.append(f"top {top_n} (KOSPI+KOSDAQ)")
+            self.universe_note = (f"market-cap limit {', then '.join(parts)} ({cfg.mktcap_window}d mean): "
                                   f"{before:.0f} -> {after:.0f} stocks per day")
         # future window [t+1, t+F] must be fully listed and mostly traded (shift counts by F)
         f_listed = _window_count(self.listed, F)

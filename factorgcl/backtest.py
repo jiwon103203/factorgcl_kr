@@ -18,7 +18,7 @@ import numpy as np
 import pandas as pd
 
 from .config import BacktestConfig, UniverseSpec
-from .data.panel import MARKET_IDS, Panel, mktcap_band, size_panel
+from .data.panel import MARKET_IDS, Panel, mktcap_band, size_panel, top_n_mask
 
 
 # ----------------------------------------------------------------- universe
@@ -39,15 +39,9 @@ def universe_mask(panel: Panel, spec: UniverseSpec, metric: str = "auto", window
         mk = panel.market == MARKET_IDS[spec.market.upper()]
     if band is not None:
         mk = mk & band
-    size = np.where(mk & panel.listed, size_panel(panel, metric, window), np.nan)
     if spec.size <= 0:
         return mk & panel.listed
-    # rank descending within each day; NaN last
-    order = np.argsort(-np.nan_to_num(size, nan=-np.inf), axis=1, kind="stable")
-    ranks = np.empty_like(order)
-    rows = np.arange(size.shape[0])[:, None]
-    ranks[rows, order] = np.arange(size.shape[1])[None, :]
-    return (ranks < spec.size) & np.isfinite(size)
+    return top_n_mask(size_panel(panel, metric, window), mk & panel.listed, spec.size)
 
 
 # ----------------------------------------------------------------- backtest
